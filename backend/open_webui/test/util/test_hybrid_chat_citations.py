@@ -53,6 +53,30 @@ class ChatKnowledgeTests(IsolatedAsyncioTestCase):
         self.assertEqual(result['messages'], body['messages'])
         self.assertEqual(flags, {'sources': [], 'empty_search': True})
 
+    async def test_vector_only_search_retains_query_generation(self):
+        body = {
+            'model': 'fixture',
+            'messages': [{'role': 'user', 'content': 'And the northern depot?'}],
+            'metadata': {'files': [{'type': 'collection', 'id': 'fixture'}]},
+        }
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(RERANKING_FUNCTION=None)))
+        with (
+            patch.object(middleware.Config, 'get_many', AsyncMock(return_value={'rag.enable_hybrid_search': False})),
+            patch.object(
+                middleware,
+                'generate_queries',
+                AsyncMock(
+                    return_value={'choices': [{'message': {'content': '{"queries": ["northern depot permit"]}'}}]}
+                ),
+            ) as rewrite,
+            patch.object(middleware, 'get_sources_from_items', AsyncMock(return_value=[])) as retrieve,
+        ):
+            await middleware.chat_completion_files_handler(
+                request, body, {'__event_emitter__': AsyncMock()}, SimpleNamespace()
+            )
+        rewrite.assert_awaited_once()
+        self.assertEqual(retrieve.await_args.kwargs['queries'], ['northern depot permit'])
+
 
 class RetrievalSourcesTests(IsolatedAsyncioTestCase):
     async def sources(self, result):
