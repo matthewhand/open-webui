@@ -694,6 +694,30 @@ def get_hybrid_search_question(prompt: str) -> str:
     return prompt[:question_end].strip()
 
 
+def prioritize_quoted_question_text(sources: list[dict], question: str) -> list[dict]:
+    """Put excerpts that contain a quoted passage first without dropping other evidence."""
+    quotes = re.findall(r'"([^"\n]+)"|“([^”\n]+)”', question)
+    if len(quotes) != 1:
+        return sources
+
+    words = (quotes[0][0] or quotes[0][1]).casefold().split()
+    if len(words) < 6:
+        return sources
+    passage = ' '.join(words)
+
+    def contains_passage(document: str) -> bool:
+        return passage in ' '.join(document.casefold().split())
+
+    for source in sources:
+        documents = source['document']
+        order = sorted(range(len(documents)), key=lambda index: not contains_passage(documents[index]))
+        for field in ('document', 'metadata', 'distances'):
+            if field in source:
+                source[field] = [source[field][i] for i in order]
+
+    return sorted(sources, key=lambda source: not contains_passage(source['document'][0]))
+
+
 async def query_collection(
     request,
     collection_names: list[str],

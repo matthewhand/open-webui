@@ -30,6 +30,21 @@ class HybridQuestionTests(TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(retrieval.get_hybrid_search_question(prompt), expected)
 
+    def test_prioritizes_the_quoted_passage_without_dropping_other_excerpts(self):
+        original = {'source': {'id': 'first'}, 'document': ['An unrelated result.'], 'metadata': [{}]}
+        matching = {
+            'source': {'id': 'second'},
+            'document': ['Another result.', 'The NORTHERN depot permit\nnumber is 724.'],
+            'metadata': [{'page': 0}, {'page': 1}],
+            'distances': [0.4, 0.3],
+        }
+        query = 'What follows "The northern depot permit number is" in the report?'
+        sources = retrieval.prioritize_quoted_question_text([original, matching], query)
+        self.assertEqual(sources, [matching, original])
+        self.assertEqual(sources[0]['metadata'], [{'page': 1}, {'page': 0}])
+        self.assertEqual(sources[0]['distances'], [0.3, 0.4])
+        self.assertEqual(sources[0]['document'][1], 'Another result.')
+
 
 class ChatKnowledgeTests(IsolatedAsyncioTestCase):
     async def test_hybrid_uses_original_question_without_rewriting_it(self):

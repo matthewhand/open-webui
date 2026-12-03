@@ -53,7 +53,12 @@ from open_webui.models.config import Config
 from open_webui.models.folders import Folders
 from open_webui.models.models import Models
 from open_webui.models.users import UserModel, Users
-from open_webui.retrieval.utils import filter_source_metadata, get_hybrid_search_question, get_sources_from_items
+from open_webui.retrieval.utils import (
+    filter_source_metadata,
+    get_hybrid_search_question,
+    get_sources_from_items,
+    prioritize_quoted_question_text,
+)
 from open_webui.routers.images import (
     CreateImageForm,
     EditImageForm,
@@ -1793,6 +1798,8 @@ async def chat_completion_files_handler(
                 full_context=all_full_context or rag_config.get('rag.full_context'),
                 user=user,
             )
+            if sources and rag_config.get('rag.enable_hybrid_search'):
+                sources = prioritize_quoted_question_text(sources, queries[0])
             empty_search = not sources
         except Exception as e:
             log.exception(e)
