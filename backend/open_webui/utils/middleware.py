@@ -105,6 +105,10 @@ from open_webui.utils.filter import (
 )
 from open_webui.utils.images.connections import get_requested_image_model
 from open_webui.utils.json_codec import JSONCodec, dumps_bytes
+from open_webui.utils.knowledge_citations import (
+    strip_empty_knowledge_response,
+    strip_empty_knowledge_stream,
+)
 from open_webui.utils.mcp.apps import MCPAppResult
 from open_webui.utils.memory import (
     add_memory_context,
@@ -2915,6 +2919,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             log.exception(e)
 
     if empty_knowledge_search and not sources:
+        # Native tools can supply real citations after the initial retrieval.
+        metadata['strip_empty_knowledge_citations'] = not form_data.get('tools')
         form_data['messages'] = add_or_update_system_message(
             'The attached knowledge returned no source excerpts for this question. '
             'Do not include citation numbers or bracketed references unless a tool supplies a real source. '
@@ -4057,6 +4063,8 @@ async def non_streaming_chat_response_handler(response, ctx):
     response, response_data = get_response_data(response)
     if response_data is None:
         return response
+    if metadata.get('strip_empty_knowledge_citations'):
+        strip_empty_knowledge_response(response_data)
 
     usage = response_data.get('usage') or {}
     timings = response_data.get('timings') or {}
@@ -6730,5 +6738,6 @@ async def process_chat_response(response, ctx):
     ):
         return response
 
-    # Streaming response
+    if ctx['metadata'].get('strip_empty_knowledge_citations'):
+        response.body_iterator = strip_empty_knowledge_stream(response.body_iterator)
     return await streaming_chat_response_handler(response, ctx)
