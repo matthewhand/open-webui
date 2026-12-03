@@ -53,7 +53,12 @@ from open_webui.models.config import Config
 from open_webui.models.folders import Folders
 from open_webui.models.models import Models
 from open_webui.models.users import UserModel, Users
-from open_webui.retrieval.utils import filter_source_metadata, get_sources_from_items
+from open_webui.retrieval.utils import (
+    filter_source_metadata,
+    get_hybrid_search_question,
+    get_sources_from_items,
+    prioritize_quoted_question_text,
+)
 from open_webui.routers.images import (
     CreateImageForm,
     EditImageForm,
@@ -105,6 +110,10 @@ from open_webui.utils.filter import (
 )
 from open_webui.utils.images.connections import get_requested_image_model
 from open_webui.utils.json_codec import JSONCodec, dumps_bytes
+from open_webui.utils.knowledge_citations import (
+    strip_empty_knowledge_response,
+    strip_empty_knowledge_stream,
+)
 from open_webui.utils.mcp.apps import MCPAppResult
 from open_webui.utils.memory import (
     add_memory_context,
@@ -1701,18 +1710,29 @@ async def chat_image_generation_handler(request: Request, form_data: dict, extra
 
 
 async def chat_completion_files_handler(
-    request: Request, body: dict, extra_params: dict, user: UserModel
-) -> tuple[dict, dict[str, list]]:
+    request: Request, body: dict, extra_params: dict, user: UserModel, *, question: str | None = None
+) -> tuple[dict, dict]:
     __event_emitter__ = extra_params['__event_emitter__']
     sources = []
+    empty_search = False
 
     files = [item for item in (body.get('metadata', {}).get('files', None) or []) if item.get('type') != 'filesystem']
     if files:
         # Check if all files are in full context mode
         all_full_context = all(item.get('context') == 'full' for item in files)
 
+        rag_config = await Config.get_many(
+            'rag.top_k',
+            'rag.top_k_reranker',
+            'rag.relevance_threshold',
+            'rag.hybrid_bm25_weight',
+            'rag.enable_hybrid_search',
+            'rag.full_context',
+        )
         queries = []
-        if not all_full_context:
+        if rag_config.get('rag.enable_hybrid_search'):
+            queries = [get_hybrid_search_question(question or get_last_user_message(body['messages']) or '')]
+        elif not all_full_context:
             try:
                 queries_response = await generate_queries(
                     request,
@@ -1757,15 +1777,6 @@ async def chat_completion_files_handler(
             queries = [get_last_user_message(body['messages']) or '']
 
         try:
-            # One batched SELECT instead of six sequential round trips.
-            rag_config = await Config.get_many(
-                'rag.top_k',
-                'rag.top_k_reranker',
-                'rag.relevance_threshold',
-                'rag.hybrid_bm25_weight',
-                'rag.enable_hybrid_search',
-                'rag.full_context',
-            )
             # Directly await async get_sources_from_items (no thread needed - fully async now)
             sources = await get_sources_from_items(
                 request=request,
@@ -1787,6 +1798,9 @@ async def chat_completion_files_handler(
                 full_context=all_full_context or rag_config.get('rag.full_context'),
                 user=user,
             )
+            if sources and rag_config.get('rag.enable_hybrid_search'):
+                sources = prioritize_quoted_question_text(sources, queries[0])
+            empty_search = not sources
         except Exception as e:
             log.exception(e)
 
@@ -1818,7 +1832,7 @@ async def chat_completion_files_handler(
             }
         )
 
-    return body, {'sources': sources}
+    return body, {'sources': sources, 'empty_search': empty_search}
 
 
 async def convert_url_images_to_base64(form_data, user=None):
@@ -2899,13 +2913,28 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     log.exception(e)
 
     file_context_enabled = is_file_context_enabled(model, metadata)
+    empty_knowledge_search = False
 
     if file_context_enabled:
         try:
-            form_data, flags = await chat_completion_files_handler(request, form_data, extra_params, user)
+            form_data, flags = await chat_completion_files_handler(
+                request, form_data, extra_params, user, question=user_message
+            )
             sources.extend(flags.get('sources', []))
+            empty_knowledge_search = flags['empty_search']
         except Exception as e:
             log.exception(e)
+
+    if empty_knowledge_search and not sources:
+        # Native tools can supply real citations after the initial retrieval.
+        metadata['strip_empty_knowledge_citations'] = not form_data.get('tools')
+        form_data['messages'] = add_or_update_system_message(
+            'The attached knowledge returned no source excerpts for this question. '
+            'Do not include citation numbers or bracketed references unless a tool supplies a real source. '
+            'If the user asks for an answer supported by the attached knowledge, say that no supporting source was found.',
+            form_data['messages'],
+            append=True,
+        )
 
     # Compaction summarizes the user's text without injected retrieval context.
     metadata['base_user_prompt'] = get_last_user_message(form_data['messages'])
@@ -4041,6 +4070,8 @@ async def non_streaming_chat_response_handler(response, ctx):
     response, response_data = get_response_data(response)
     if response_data is None:
         return response
+    if metadata.get('strip_empty_knowledge_citations'):
+        strip_empty_knowledge_response(response_data)
 
     usage = response_data.get('usage') or {}
     timings = response_data.get('timings') or {}
@@ -6714,5 +6745,6 @@ async def process_chat_response(response, ctx):
     ):
         return response
 
-    # Streaming response
+    if ctx['metadata'].get('strip_empty_knowledge_citations'):
+        response.body_iterator = strip_empty_knowledge_stream(response.body_iterator)
     return await streaming_chat_response_handler(response, ctx)
