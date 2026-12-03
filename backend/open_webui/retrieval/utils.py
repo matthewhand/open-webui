@@ -686,6 +686,14 @@ def get_all_items_from_collections(collection_names: list[str]) -> dict:
     return merge_get_results(results)
 
 
+def get_hybrid_search_question(prompt: str) -> str:
+    """Leave trailing response instructions out of a punctuated question."""
+    question_end = None
+    for boundary in re.finditer(r'[?？؟](?=\s|$)', prompt):
+        question_end = boundary.end()
+    return prompt[:question_end].strip()
+
+
 async def query_collection(
     request,
     collection_names: list[str],
@@ -1722,17 +1730,25 @@ async def get_sources_from_items(
     sources = []
     for query_result in query_results:
         try:
-            if 'documents' in query_result:
-                if 'metadatas' in query_result:
-                    source = {
-                        'source': query_result['file'],
-                        'document': query_result['documents'][0],
-                        'metadata': query_result['metadatas'][0],
-                    }
-                    if 'distances' in query_result and query_result['distances']:
-                        source['distances'] = query_result['distances'][0]
+            documents = (query_result.get('documents') or [[]])[0] or []
+            metadatas = (query_result.get('metadatas') or [[]])[0] or []
+            distances = (query_result.get('distances') or [[]])[0] or []
+            excerpts = [
+                index
+                for index, (document, _) in enumerate(zip(documents, metadatas))
+                if isinstance(document, str) and document.strip()
+            ]
+            if not excerpts:
+                continue
 
-                    sources.append(source)
+            source = {
+                'source': query_result['file'],
+                'document': [documents[index] for index in excerpts],
+                'metadata': [metadatas[index] or {} for index in excerpts],
+            }
+            if distances:
+                source['distances'] = [distances[index] if index < len(distances) else None for index in excerpts]
+            sources.append(source)
         except Exception as e:
             log.exception(e)
 
