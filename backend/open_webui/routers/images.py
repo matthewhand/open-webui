@@ -24,7 +24,11 @@ from open_webui.config import (
     IMAGE_URL_RESPONSE_MODELS_REGEX_PATTERN,
 )
 from open_webui.constants import ERROR_MESSAGES
-from open_webui.env import AIOHTTP_CLIENT_ALLOW_REDIRECTS, AIOHTTP_CLIENT_SESSION_SSL
+from open_webui.env import (
+    AIOHTTP_CLIENT_ALLOW_REDIRECTS,
+    AIOHTTP_CLIENT_SESSION_SSL,
+    AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST,
+)
 from open_webui.events import EVENTS, publish_event
 from open_webui.internal.db import get_async_session
 from open_webui.models.chats import Chats
@@ -267,6 +271,7 @@ async def get_gemini_connection_models(connection: dict) -> list[dict]:
     async with session.get(
         url=f'{connection["url"]}/models',
         headers={'x-goog-api-key': connection.get('key', '')},
+        timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST),
         ssl=AIOHTTP_CLIENT_SESSION_SSL,
     ) as r:
         await raise_for_provider_status(r)
@@ -293,7 +298,10 @@ async def get_comfyui_connection_models(connection: dict) -> list[dict]:
     headers = {'Authorization': f'Bearer {connection["key"]}'} if connection.get('key') else {}
     session = await get_session()
     async with session.get(
-        url=f'{connection["url"]}/object_info', headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL
+        url=f'{connection["url"]}/object_info',
+        headers=headers,
+        timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST),
+        ssl=AIOHTTP_CLIENT_SESSION_SSL,
     ) as r:
         await raise_for_provider_status(r)
         info = await r.json(content_type=None)
@@ -323,6 +331,7 @@ async def get_automatic1111_connection_models(connection: dict) -> list[dict]:
     async with session.get(
         url=f'{connection["url"]}/sdapi/v1/sd-models',
         headers={'authorization': get_automatic1111_api_auth(connection.get('key'))},
+        timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST),
         ssl=AIOHTTP_CLIENT_SESSION_SSL,
     ) as r:
         await raise_for_provider_status(r)
@@ -829,6 +838,7 @@ async def image_generations(
                 headers={'authorization': get_automatic1111_api_auth(connection['key'])},
                 ssl=AIOHTTP_CLIENT_SESSION_SSL,
             ) as r:
+                await raise_for_provider_status(r)
                 res = await r.json(content_type=None)
             log.debug('res: %s', res)
 

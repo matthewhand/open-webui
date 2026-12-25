@@ -12,10 +12,11 @@ import os
 import uuid
 from typing import Any, Literal
 
+import aiohttp
 from aiocache import cached
 from fastapi import HTTPException, Request
 from open_webui.constants import ERROR_MESSAGES
-from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, MODELS_CACHE_TTL
+from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST, MODELS_CACHE_TTL
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.users import UserModel
@@ -194,7 +195,11 @@ async def get_openai_connection_models(request: Request, connection: dict, user:
     )
     session = await get_session()
     async with session.get(
-        url=f'{connection["url"]}/models', headers=headers, cookies=cookies, ssl=AIOHTTP_CLIENT_SESSION_SSL
+        url=f'{connection["url"]}/models',
+        headers=headers,
+        cookies=cookies,
+        timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST),
+        ssl=AIOHTTP_CLIENT_SESSION_SSL,
     ) as r:
         await raise_for_provider_status(r)
         res = await r.json(content_type=None)
@@ -207,7 +212,11 @@ async def get_openai_connection_models(request: Request, connection: dict, user:
 
     try:
         async with session.get(
-            url=f'{connection["url"]}/model/info', headers=headers, cookies=cookies, ssl=AIOHTTP_CLIENT_SESSION_SSL
+            url=f'{connection["url"]}/model/info',
+            headers=headers,
+            cookies=cookies,
+            timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST),
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
         ) as r:
             info = await r.json(content_type=None) if r.ok else {}
     except Exception as e:
